@@ -1,5 +1,5 @@
 // Offline support: app shell is cached on install; map tiles are cache-first.
-const SHELL = 'wma-shell-v3';
+const SHELL = 'wma-shell-v4';
 const TILES = 'wma-tiles-v1';
 const SHELL_FILES = ['./', 'index.html', 'app.js', 'ol.js', 'tiles.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

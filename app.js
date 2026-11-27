@@ -170,6 +170,7 @@ meDot.setStyle(meStyle);
 const locBtn = $('locate');
 function setMode(m) { me.mode = m; locBtn.dataset.mode = m; locBtn.setAttribute('aria-label', m === 'off' ? 'Show my location' : m === 'follow' ? 'Following you, tap to stop' : 'Center on me'); }
 locBtn.onclick = () => {
+  askHeading(); // retry the compass on every tap until it is running
   if (me.mode === 'off') { startLocation(); setMode('follow'); askHeading(); }
   else if (me.mode === 'on') { setMode('follow'); if (me.ll) view.animate({ center: toMap(...me.ll), resolution: Math.min(view.getResolution(), 1.2), duration: 500, easing: ease }); }
   else { stopLocation(); setMode('off'); }
@@ -192,7 +193,6 @@ function stopLocation() {
 function onPos(p) {
   const first = !me.ll;
   me.ll = [p.coords.longitude, p.coords.latitude]; me.acc = p.coords.accuracy;
-  if (p.coords.heading != null && !isNaN(p.coords.heading) && (p.coords.speed || 0) > 0.8 && compassHeading == null) me.heading = p.coords.heading;
   const c = toMap(...me.ll);
   meDot.setGeometry(new G.Point(c)); meAcc.setGeometry(new G.Circle(c, me.acc / 2));
   if (!meSrc.getFeatures().length) meSrc.addFeatures([meAcc, meDot]);
@@ -208,7 +208,7 @@ function distToMap(c) { const dx = Math.max(0, -c[0], c[0] - W), dy = Math.max(0
 let compassHeading = null, headingAsked = false;
 function onOrient(e) {
   let h = null;
-  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+  if (typeof e.webkitCompassHeading === 'number') { if (e.webkitCompassHeading < 0) return; h = e.webkitCompassHeading; }
   else if (e.absolute && typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
   if (h == null) return;
   const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
@@ -216,15 +216,19 @@ function onOrient(e) {
   // smooth out magnetometer jitter, taking the short way around 0/360
   if (compassHeading == null) compassHeading = target;
   else { let d = ((target - compassHeading + 540) % 360) - 180; compassHeading = (compassHeading + d * 0.25 + 360) % 360; }
-  me.heading = compassHeading;
+  me.heading = compassHeading; lastHeadingAt = Date.now();
   if (!headingFrame) headingFrame = requestAnimationFrame(() => { headingFrame = 0; meDot.changed(); });
 }
-let headingFrame = 0;
+let headingFrame = 0, lastHeadingAt = 0, compassListening = false;
+// If the compass goes quiet, drop the cone instead of leaving it frozen.
+setInterval(() => { if (me.heading != null && Date.now() - lastHeadingAt > 2500) { me.heading = null; compassHeading = null; meDot.changed(); } }, 1000);
 function askHeading() {
-  if (headingAsked) return; headingAsked = true;
+  if (compassListening) return; headingAsked = true;
   const DOE = window.DeviceOrientationEvent;
   if (!DOE) return;
   const listen = () => {
+    if (compassListening) return; compassListening = true;
+    setTimeout(() => { if (!lastHeadingAt) toast('No compass reading from this phone yet. Try waving it in a figure-8.', 4000); }, 4000);
     window.addEventListener('deviceorientationabsolute', onOrient, true); // Android: true compass heading
     window.addEventListener('deviceorientation', onOrient, true);         // iPhone: webkitCompassHeading
   };
