@@ -1,5 +1,5 @@
 // Offline support: app shell is cached on install; map tiles are cache-first.
-const SHELL = 'wma-shell-v2';
+const SHELL = 'wma-shell-v3';
 const TILES = 'wma-tiles-v1';
 const SHELL_FILES = ['./', 'index.html', 'app.js', 'ol.js', 'tiles.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
   // App shell: serve cached copy right away, refresh it in the background when online.
   e.respondWith(caches.open(SHELL).then(async c => {
     const hit = await c.match(e.request, { ignoreSearch: true }) || (url.pathname.endsWith('/') ? await c.match('index.html') : null);
-    const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => null);
+    const net = fetch(e.request, { cache: 'no-cache' }).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => null);
     return hit || (await net) || new Response('Offline', { status: 503 });
   }));
 });
