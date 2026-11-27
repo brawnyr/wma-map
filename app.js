@@ -153,13 +153,18 @@ map.on('postrender', () => {
 const me = { ll: null, acc: null, heading: null, watch: null, mode: 'off' }; // off | on | follow
 const meDot = new ol.Feature(), meAcc = new ol.Feature();
 meAcc.setStyle(new S.Style({ fill: new S.Fill({ color: 'rgba(26,115,232,.14)' }), stroke: new S.Stroke({ color: 'rgba(26,115,232,.5)', width: 1 }) }));
+// Heading cone: a wedge fanning out from the dot in the direction the phone points.
+const CONE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <defs><radialGradient id="g" cx="80" cy="80" r="76" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#1a73e8" stop-opacity=".75"/><stop offset=".55" stop-color="#1a73e8" stop-opacity=".35"/><stop offset="1" stop-color="#1a73e8" stop-opacity="0"/></radialGradient></defs>
+  <path d="M80 80 L${80 - 76 * Math.sin(Math.PI / 7.2)} ${80 - 76 * Math.cos(Math.PI / 7.2)} A76 76 0 0 1 ${80 + 76 * Math.sin(Math.PI / 7.2)} ${80 - 76 * Math.cos(Math.PI / 7.2)} Z" fill="url(#g)"/></svg>`;
+const coneImg = new S.Icon({ src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(CONE_SVG), anchor: [0.5, 0.5], rotateWithView: true, scale: 1 });
+const coneStyle = new S.Style({ image: coneImg });
+const dotStyle = new S.Style({ image: new S.Circle({ radius: 9, fill: new S.Fill({ color: '#1a73e8' }), stroke: new S.Stroke({ color: '#fff', width: 3 }) }) });
 function meStyle() {
-  const styles = [];
-  if (me.heading != null) styles.push(new S.Style({
-    image: new S.RegularShape({ points: 3, radius: 9, displacement: [0, 15], fill: new S.Fill({ color: '#1a73e8' }), stroke: new S.Stroke({ color: '#fff', width: 2 }), rotation: me.heading * Math.PI / 180, rotateWithView: true })
-  }));
-  styles.push(new S.Style({ image: new S.Circle({ radius: 9, fill: new S.Fill({ color: '#1a73e8' }), stroke: new S.Stroke({ color: '#fff', width: 3 }) }) }));
-  return styles;
+  if (me.heading == null) return [dotStyle];
+  coneImg.setRotation(me.heading * Math.PI / 180);
+  return [coneStyle, dotStyle];
 }
 meDot.setStyle(meStyle);
 const locBtn = $('locate');
@@ -207,18 +212,26 @@ function onOrient(e) {
   else if (e.absolute && typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
   if (h == null) return;
   const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-  compassHeading = (h + so + 360) % 360; me.heading = compassHeading; meDot.changed();
+  const target = (h + so + 360) % 360;
+  // smooth out magnetometer jitter, taking the short way around 0/360
+  if (compassHeading == null) compassHeading = target;
+  else { let d = ((target - compassHeading + 540) % 360) - 180; compassHeading = (compassHeading + d * 0.25 + 360) % 360; }
+  me.heading = compassHeading;
+  if (!headingFrame) headingFrame = requestAnimationFrame(() => { headingFrame = 0; meDot.changed(); });
 }
+let headingFrame = 0;
 function askHeading() {
   if (headingAsked) return; headingAsked = true;
   const DOE = window.DeviceOrientationEvent;
   if (!DOE) return;
+  const listen = () => {
+    window.addEventListener('deviceorientationabsolute', onOrient, true); // Android: true compass heading
+    window.addEventListener('deviceorientation', onOrient, true);         // iPhone: webkitCompassHeading
+  };
   if (typeof DOE.requestPermission === 'function') {
-    DOE.requestPermission().then(r => { if (r === 'granted') window.addEventListener('deviceorientation', onOrient, true); }).catch(() => {});
-  } else {
-    window.addEventListener('deviceorientationabsolute', onOrient, true);
-    window.addEventListener('deviceorientation', onOrient, true);
-  }
+    // iPhone asks the user; some Android builds expose this too and just resolve.
+    DOE.requestPermission().then(r => { if (r === 'granted') listen(); else toast('Compass blocked. The dot will still show, without the direction cone.', 3500); }).catch(listen);
+  } else listen();
 }
 
 // keep the screen awake while locating or recording
@@ -424,6 +437,9 @@ function defaultStatus() { return me.ll ? 'GPS ±' + Math.round(me.acc * 3.28084
 
 // ---------- service worker ----------
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+  // When an app update installs, reload once so the new version shows (never mid-recording).
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !rec.on && !window.__reloaded) { window.__reloaded = true; location.reload(); } });
 }
 offlineCount().then(n => getTileList().then(l => { if (n != null && n < l.files.length && navigator.onLine) setTimeout(() => toast('Open the menu and tap "Save map for offline" before you head out', 4500), 1500); })).catch(() => {});
